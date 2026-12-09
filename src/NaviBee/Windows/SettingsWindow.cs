@@ -9,11 +9,14 @@ namespace MusicBeePlugin
         private readonly NavidromeSettings _settings;
         private readonly Action<NavidromeSettings> _onSave;
         private ToolTip _toolTip;
+        private Font _sectionFont;
+        private Font _dialogFont;
 
         private TextBox _txtServerUrl;
         private TextBox _txtUsername;
         private TextBox _txtPassword;
         private CheckBox _chkShowPassword;
+        private CheckBox _chkPortablePassword;
         private ComboBox _cmbAuthMethod;
         private ComboBox _cmbTranscode;
         private ComboBox _cmbArtworkSize;
@@ -33,6 +36,7 @@ namespace MusicBeePlugin
 
         private Label _lblStatus;
         private Button _btnTestNavidrome;
+        private Button _btnInfo;
         private Button _btnSave;
         private Button _btnCancel;
 
@@ -48,12 +52,17 @@ namespace MusicBeePlugin
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 _toolTip?.Dispose();
+                _sectionFont?.Dispose();
+                _dialogFont?.Dispose();
+            }
             base.Dispose(disposing);
         }
 
         private void AddSectionDivider(string title, int top)
         {
+            _sectionFont = _sectionFont ?? new Font("Segoe UI", 8.5F, FontStyle.Bold, GraphicsUnit.Point);
             var lbl = new Label
             {
                 Text = title,
@@ -61,7 +70,7 @@ namespace MusicBeePlugin
                 UseMnemonic = false,
                 Location = new Point(14, top),
                 ForeColor = Color.FromArgb(70, 82, 96),
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold, GraphicsUnit.Point)
+                Font = _sectionFont
             };
             Controls.Add(lbl);
 
@@ -87,13 +96,14 @@ namespace MusicBeePlugin
             MaximizeBox = false;
             MinimizeBox = false;
             ShowIcon = false;
-            Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            _dialogFont = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            Font = _dialogFont;
 
             int y = 14;
             const int lblW = 136;
             const int ctrlX = 158;
             const int ctrlW = 362;
-            const int rowH = 30;
+            const int rowH = 27;
 
             Label CreateLabel(string text, int top) =>
                 new Label { Text = text, Location = new Point(12, top + 3), Size = new Size(lblW, 20), TextAlign = ContentAlignment.MiddleRight };
@@ -119,6 +129,14 @@ namespace MusicBeePlugin
             Controls.Add(_chkShowPassword);
             y += rowH;
 
+            _chkPortablePassword = new CheckBox { Text = "Portable password (remember login across PCs / USB)", Location = new Point(ctrlX, y), Size = new Size(ctrlW, 20) };
+            _toolTip.SetToolTip(_chkPortablePassword,
+                "By default, passwords are encrypted with Windows DPAPI (tied to this PC & Windows user).\n" +
+                "Enable this for portable USB installs or synced folders to store the password with\n" +
+                "portable AES-256-CBC + HMAC-SHA256 obfuscation so it works across multiple PCs.");
+            Controls.Add(_chkPortablePassword);
+            y += 22;
+
             Controls.Add(CreateLabel("Auth Method:", y));
             _cmbAuthMethod = new ComboBox { Location = new Point(ctrlX, y), Size = new Size(ctrlW, 23), DropDownStyle = ComboBoxStyle.DropDownList };
             _cmbAuthMethod.Items.AddRange(new object[] { "token", "hexPass" });
@@ -129,10 +147,10 @@ namespace MusicBeePlugin
             _cmbTranscode = new ComboBox { Location = new Point(ctrlX, y), Size = new Size(ctrlW, 23), DropDownStyle = ComboBoxStyle.DropDownList };
             _cmbTranscode.Items.AddRange(new object[] { "Original (0)", "128 kbps", "192 kbps", "256 kbps", "320 kbps" });
             Controls.Add(_cmbTranscode);
-            y += rowH + 6;
+            y += rowH + 4;
 
             AddSectionDivider("Caching & Sync", y);
-            y += 24;
+            y += 22;
 
             Controls.Add(CreateLabel("Artwork Quality:", y));
             _cmbArtworkSize = new ComboBox { Location = new Point(ctrlX, y), Size = new Size(ctrlW, 23), DropDownStyle = ComboBoxStyle.DropDownList };
@@ -148,7 +166,7 @@ namespace MusicBeePlugin
 
             _chkPrefetch = new CheckBox { Text = "Pre-fetch next track in Now Playing queue", Location = new Point(ctrlX, y), Size = new Size(ctrlW, 22) };
             Controls.Add(_chkPrefetch);
-            y += 24;
+            y += 22;
 
             _chkLinkLocal = new CheckBox { Text = "Link local library tracks (2-way playcount && rating sync)", Location = new Point(ctrlX, y), Size = new Size(ctrlW, 22) };
             _chkLinkLocal.CheckedChanged += (s, e) => _chkEmbedLocalPid.Enabled = _chkLinkLocal.Checked;
@@ -156,18 +174,18 @@ namespace MusicBeePlugin
                 "Matches local MusicBee files to Navidrome tracks so playing, rating,\n" +
                 "loving, or adding local files to playlists syncs two-way with Navidrome.");
             Controls.Add(_chkLinkLocal);
-            y += 24;
+            y += 22;
 
             _chkEmbedLocalPid = new CheckBox { Text = "Embed Navidrome ID in local tag (Custom16)", Location = new Point(ctrlX + 18, y), Size = new Size(ctrlW - 18, 22) };
             _toolTip.SetToolTip(_chkEmbedLocalPid,
                 "Writes the Navidrome song ID into Custom16 on matched local files for instant O(1) lookup.\n" +
                 "Uncheck to store links only in NavidromeCache\\local_links.json without modifying audio files.");
             Controls.Add(_chkEmbedLocalPid);
-            y += 24;
+            y += 22;
 
             _chkSyncStars = new CheckBox { Text = "Sync Navidrome stars, ratings && playcounts to library", Location = new Point(ctrlX, y), Size = new Size(ctrlW, 22) };
             Controls.Add(_chkSyncStars);
-            y += 24;
+            y += 22;
 
             _chkPushPlaylists = new CheckBox { Text = "Push MusicBee playlist changes to Navidrome (safe mode)", Location = new Point(ctrlX, y), Size = new Size(ctrlW, 22) };
             _toolTip.SetToolTip(_chkPushPlaylists,
@@ -175,19 +193,19 @@ namespace MusicBeePlugin
                 "never overwrites playlists not created by NaviBee, skips playlists\n" +
                 "owned by other users, and saves a JSON backup before every update.");
             Controls.Add(_chkPushPlaylists);
-            y += 28;
+            y += 26;
 
             _lblCacheStats = new Label { Location = new Point(14, y), Size = new Size(506, 20), ForeColor = Color.DarkSlateGray, Text = "Cache stats: calculating..." };
             Controls.Add(_lblCacheStats);
-            y += 21;
+            y += 20;
 
-            _lblBackupStats = new Label { Location = new Point(14, y), Size = new Size(340, 20), ForeColor = Color.DarkSlateGray, Text = "Playlist backups: 0 files" };
+            _lblBackupStats = new Label { Location = new Point(14, y), Size = new Size(352, 20), ForeColor = Color.DarkSlateGray, Text = "Playlist backups: 0 files" };
             Controls.Add(_lblBackupStats);
 
-            _lnkOpenBackups = new LinkLabel { Text = "Open backups folder", Location = new Point(360, y), Size = new Size(160, 20), TextAlign = ContentAlignment.MiddleRight };
+            _lnkOpenBackups = new LinkLabel { Text = "Open backups folder", Location = new Point(370, y), Size = new Size(150, 20), TextAlign = ContentAlignment.MiddleRight };
             _lnkOpenBackups.LinkClicked += (s, e) => OpenBackupsFolder();
             Controls.Add(_lnkOpenBackups);
-            y += 26;
+            y += 24;
 
             _btnLinkLocal = new Button { Text = "Link Local Library", Location = new Point(14, y), Size = new Size(132, 26) };
             _btnLinkLocal.Click += (s, e) => LinkLocalLibraryNow();
@@ -205,7 +223,7 @@ namespace MusicBeePlugin
             _btnClearCache = new Button { Text = "Clear Cache", Location = new Point(440, y), Size = new Size(80, 26) };
             _btnClearCache.Click += (s, e) => ClearCaches();
             Controls.Add(_btnClearCache);
-            y += rowH + 6;
+            y += rowH + 4;
 
 
             _lblStatus = new Label { Location = new Point(14, y), Size = new Size(506, 36), Text = "", TextAlign = ContentAlignment.MiddleLeft };
@@ -215,6 +233,10 @@ namespace MusicBeePlugin
             _btnTestNavidrome = new Button { Text = "Test Connection", Location = new Point(14, y), Size = new Size(132, 28) };
             _btnTestNavidrome.Click += async (s, e) => await TestConnectionAsync();
             Controls.Add(_btnTestNavidrome);
+
+            _btnInfo = new Button { Text = "Info", Location = new Point(154, y), Size = new Size(76, 28) };
+            _btnInfo.Click += (s, e) => ShowInfoDialog();
+            Controls.Add(_btnInfo);
 
             _btnSave = new Button { Text = "Save", Location = new Point(350, y), Size = new Size(80, 28), DialogResult = DialogResult.OK };
             _btnSave.Click += (s, e) => SaveValues();

@@ -49,6 +49,40 @@ namespace MusicBeePlugin
             return false;
         }
 
+        public static bool IsAuthError(Exception ex) => IsAuthError(ex, 0);
+
+        private static bool IsAuthError(Exception ex, int depth)
+        {
+            if (ex == null || depth > 5)
+                return false;
+
+            if (ex is AggregateException agg)
+            {
+                foreach (var inner in agg.InnerExceptions)
+                {
+                    if (IsAuthError(inner, depth + 1))
+                        return true;
+                }
+                return false;
+            }
+
+            if (ex is WebException wex && wex.Response is HttpWebResponse httpResp)
+            {
+                int status = (int)httpResp.StatusCode;
+                if (status == 401 || status == 403)
+                    return true;
+            }
+
+            var m = SubsonicCodeRegex.Match(ex.Message ?? "");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int code) &&
+                (code == 40 || code == 41 || code == 42 || code == 43 || code == 44))
+            {
+                return true;
+            }
+
+            return IsAuthError(ex.InnerException, depth + 1);
+        }
+
         public static string FormatException(Exception ex)
         {
             if (ex == null)

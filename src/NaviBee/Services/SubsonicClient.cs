@@ -50,7 +50,7 @@ namespace MusicBeePlugin
         internal static void ConfigureRequest(HttpWebRequest req)
         {
             if (req == null) return;
-            req.UserAgent = "NaviBee/1.2.1";
+            req.UserAgent = "NaviBee/1.2.2";
             try
             {
                 var sp = ServicePointManager.FindServicePoint(req.RequestUri);
@@ -202,9 +202,11 @@ namespace MusicBeePlugin
             }
         }
 
-        public SubsonicPingInfo PingWithInfo()
+        public SubsonicPingInfo PingWithInfo() => PingWithInfo(out _);
+
+        public SubsonicPingInfo PingWithInfo(out Exception error)
         {
-            var resp = SendRequest("ping");
+            var resp = SendRequest("ping", null, 15000, out error);
             return SubsonicJsonParser.ParsePingInfo(resp);
         }
 

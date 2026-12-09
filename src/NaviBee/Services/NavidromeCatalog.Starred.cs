@@ -170,13 +170,15 @@ namespace MusicBeePlugin
             return true;
         }
 
-        public bool RefreshUserState(SubsonicClient client, CancellationToken ct = default)
+        public bool RefreshUserState(SubsonicClient client, CancellationToken ct = default) => RefreshUserState(client, out _, ct);
+
+        public bool RefreshUserState(SubsonicClient client, out Exception error, CancellationToken ct = default)
         {
+            error = null;
             if (client == null || !HasData || ct.IsCancellationRequested)
                 return false;
 
-            var starredFromServer = client.GetStarred2();
-            if (starredFromServer == null || ct.IsCancellationRequested)
+            if (!client.TryGetStarred2(out var starredFromServer, out error) || starredFromServer == null || ct.IsCancellationRequested)
                 return false;
 
             var starredIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -221,11 +223,12 @@ namespace MusicBeePlugin
                         {
                             if (attempt > 0 && !WaitBackoff(500, ct))
                                 return false;
-                            if (client.TrySearchSongs(pageSize, offset, "", out page, out _, 60000))
+                            if (client.TrySearchSongs(pageSize, offset, "", out page, out Exception reqErr, 60000))
                             {
                                 ok = true;
                                 break;
                             }
+                            if (FriendlyErrors.IsAuthError(reqErr)) { error = reqErr; return false; }
                         }
 
                         if (!ok)
@@ -271,15 +274,20 @@ namespace MusicBeePlugin
             if (!fetchedViaSearch && !ct.IsCancellationRequested)
             {
                 var albumIdsToProbe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (!CollectAlbumIdsForUserState(client, "recent", lastSyncUtc, albumIdsToProbe, ct))
-                    fallbackHadError = true;
-                if (!CollectAlbumIdsForUserState(client, "highest", DateTime.MinValue, albumIdsToProbe, ct))
-                    fallbackHadError = true;
+                if (!CollectAlbumIdsForUserState(client, "recent", lastSyncUtc, albumIdsToProbe, out Exception recErr, ct))
+                { if (FriendlyErrors.IsAuthError(recErr)) { error = recErr; return false; } fallbackHadError = true; }
+                if (!CollectAlbumIdsForUserState(client, "highest", DateTime.MinValue, albumIdsToProbe, out Exception highErr, ct))
+                { if (FriendlyErrors.IsAuthError(highErr)) { error = highErr; return false; } fallbackHadError = true; }
 
                 foreach (var albId in albumIdsToProbe)
                 {
                     if (ct.IsCancellationRequested) break;
-                    if (!client.TryGetAlbum(albId, out var albSongs, out _, 30000)) { fallbackHadError = true; continue; }
+                    if (!client.TryGetAlbum(albId, out var albSongs, out var albErr, 30000))
+                    {
+                        if (FriendlyErrors.IsAuthError(albErr)) { error = albErr; return false; }
+                        fallbackHadError = true;
+                        continue;
+                    }
                     foreach (var s in albSongs)
                         if (s != null && !string.IsNullOrEmpty(s.Id)) serverUpdates[s.Id] = s;
                 }
@@ -350,13 +358,9 @@ namespace MusicBeePlugin
             return anyChanged;
         }
 
-        private static bool CollectAlbumIdsForUserState(
-            SubsonicClient client,
-            string listType,
-            DateTime cutoffUtc,
-            HashSet<string> target,
-            CancellationToken ct)
+        private static bool CollectAlbumIdsForUserState(SubsonicClient client, string listType, DateTime cutoffUtc, HashSet<string> target, out Exception error, CancellationToken ct)
         {
+            error = null;
             const int pageSize = 500;
             int offset = 0;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -364,7 +368,7 @@ namespace MusicBeePlugin
             {
                 while (offset < 2500 && !ct.IsCancellationRequested)
                 {
-                    if (!client.TryGetAlbumList2(listType, pageSize, offset, out var page, out _, 60000))
+                    if (!client.TryGetAlbumList2(listType, pageSize, offset, out var page, out error, 60000))
                         return false;
                     if (page == null || page.Count == 0) break;
                     bool reachedCutoff = false;

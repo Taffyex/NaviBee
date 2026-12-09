@@ -34,6 +34,7 @@ namespace MusicBeePlugin
             _txtServerUrl.Text = _settings.ServerUrl ?? NavidromeSettings.DefaultServerUrl;
             _txtUsername.Text = _settings.Username ?? "";
             _txtPassword.Text = _settings.PlainPassword ?? "";
+            _chkPortablePassword.Checked = _settings.PortablePasswordMode;
             _cmbAuthMethod.SelectedItem = _settings.AuthMethod ?? "token";
 
             switch (_settings.TranscodeBitrate)
@@ -71,10 +72,37 @@ namespace MusicBeePlugin
             _chkPushPlaylists.Checked = _settings.PushPlaylistsToServer;
 
 
+            UpdateInitialStatusBanner();
+        }
+
+        private void UpdateInitialStatusBanner()
+        {
             if (string.IsNullOrWhiteSpace(_txtServerUrl.Text))
             {
                 _lblStatus.ForeColor = Color.DimGray;
                 _lblStatus.Text = "Enter your Navidrome server URL (e.g. https://music.example.com) and credentials.";
+            }
+            else if (_settings.IsPasswordUnreadableOnThisMachine())
+            {
+                _lblStatus.ForeColor = Color.DarkRed;
+                _lblStatus.Text = "Saved password could not be decrypted on this PC (DPAPI is machine-specific). Re-enter your password and optionally enable Portable password.";
+            }
+            else if (!_settings.HasValidCredentials())
+            {
+                _lblStatus.ForeColor = Color.FromArgb(180, 70, 0);
+                _lblStatus.Text = "Not logged in — enter your username and password and click Save to connect.";
+            }
+            else if (Plugin.IsConnectionReady)
+            {
+                int trackCount = NavidromeCatalog.Instance.SongCount;
+                int linkedCount = LocalLibraryLinker.Instance.LinkCount;
+                _lblStatus.ForeColor = Color.DarkGreen;
+                _lblStatus.Text = $"Connected · {trackCount:N0} catalog tracks · {linkedCount:N0} linked";
+            }
+            else
+            {
+                _lblStatus.ForeColor = Color.DimGray;
+                _lblStatus.Text = "Credentials saved — click Test Connection or Save to reconnect.";
             }
         }
 
@@ -83,7 +111,12 @@ namespace MusicBeePlugin
             NormalizeUrlField();
             _settings.ServerUrl = FriendlyErrors.NormalizeServerUrl(_txtServerUrl.Text);
             _settings.Username = _txtUsername.Text.Trim();
-            _settings.PlainPassword = _txtPassword.Text;
+            bool wasUnreadable = _settings.IsPasswordUnreadableOnThisMachine();
+            _settings.PortablePasswordMode = _chkPortablePassword.Checked;
+            if (!_settings.PortablePasswordMode)
+                _settings.PortableEncryptedPassword = "";
+            if (!string.IsNullOrEmpty(_txtPassword.Text) || !wasUnreadable)
+                _settings.PlainPassword = _txtPassword.Text;
             _settings.AuthMethod = _cmbAuthMethod.SelectedItem?.ToString() ?? "token";
 
             switch (_cmbTranscode.SelectedIndex)
@@ -132,11 +165,14 @@ namespace MusicBeePlugin
             LyricsCache.Instance.GetCacheStats(out int lyricsCount, out _);
             PlaylistBackup.Instance.GetBackupStats(out int backupCount, out long backupBytes);
             int linkedCount = LocalLibraryLinker.Instance.LinkCount;
+            int pending = PendingSyncQueue.Instance.PendingCount;
 
             string cacheText = $"Cache: {artCount} art ({FriendlyErrors.FormatBytes(artBytes)}) | {audioCount} audio ({FriendlyErrors.FormatBytes(audioBytes)}) | {lyricsCount} lyrics | {linkedCount:N0} linked";
             string backupText = backupCount > 0
                 ? $"Playlist backups: {backupCount} {(backupCount == 1 ? "file" : "files")} ({FriendlyErrors.FormatBytes(backupBytes)})"
                 : "Playlist backups: none yet";
+            if (pending > 0)
+                backupText += $" | {pending:N0} pending sync";
 
             if (IsHandleCreated && InvokeRequired)
             {
@@ -175,6 +211,16 @@ namespace MusicBeePlugin
             {
                 _lblStatus.ForeColor = Color.DarkOrange;
                 _lblStatus.Text = "Plugin host is not active. Save settings and run from MusicBee Tools menu.";
+                return;
+            }
+
+            if (!_settings.HasValidCredentials()
+                && !string.IsNullOrWhiteSpace(_txtServerUrl.Text)
+                && !string.IsNullOrWhiteSpace(_txtUsername.Text)
+                && !string.IsNullOrEmpty(_txtPassword.Text))
+            {
+                _lblStatus.ForeColor = Color.FromArgb(180, 70, 0);
+                _lblStatus.Text = "Click Save first to apply your new credentials before linking.";
                 return;
             }
 

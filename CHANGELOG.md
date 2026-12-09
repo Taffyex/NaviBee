@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.2
+- **Portable Password Mode (AES-256-CBC + HMAC-SHA256)**: Added an optional **Portable password (remember login across PCs / USB)** toggle in Settings so portable MusicBee installs and synced folders can keep credentials working across multiple PCs, while keeping Windows DPAPI (per-PC / per-user) as the default.
+- **Unreadable DPAPI Credential Protection**: Detects when a DPAPI-encrypted password from another PC cannot be decrypted on the current machine, shows a clear status warning, and preserves the existing encrypted password unless explicitly replaced.
+- **Settings Info & Diagnostics Dialog**: Added an **Info** button in Settings displaying version, connection state, server URL, password protection mode, catalog/linked/pending-sync counts, and selectable settings/cache paths with one-click **Copy Info** (never exposing passwords).
+- **Compact Settings Layout & Pending Sync Count**: Tightened vertical spacing in Settings and added live pending offline sync counts to the status summary.
+
 ## v1.2.1
 - **Fixed mid-alphabet catalog cutoff & local linking on Linux/NAS Navidrome servers**: Replaced Windows `System.IO.Path` calls on remote track and playlist paths with string-only helpers so Linux paths containing `"`, `<`, `>`, `|`, `:`, `*`, `?`, or control characters no longer abort catalog indexing on .NET 4.8.
 - **Safe Unicode & suffix handling**: Strips invalid unpaired UTF-16 surrogates (while keeping emojis/CJK intact), safely sanitizes malformed file extensions in both virtual paths and the audio cache, and guards URL query unescaping.

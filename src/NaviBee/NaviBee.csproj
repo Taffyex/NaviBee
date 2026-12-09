@@ -12,7 +12,7 @@
     <RootNamespace>MusicBeePlugin</RootNamespace>
     <Authors>TaffyEx</Authors>
     <Product>NaviBee</Product>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <OutputPath>bin\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -26,6 +26,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Domain\NavidromeSettings.cs" />
+    <Compile Include="Domain\CredentialCrypto.cs" />
     <Compile Include="Domain\ConnectStream.cs" />
     <Compile Include="Domain\SubsonicModels.cs" />
     <Compile Include="Domain\SubsonicJsonParser.cs" />
@@ -53,8 +54,10 @@
     <Compile Include="Services\StorageIconRenderer.cs" />
     <Compile Include="Windows\SettingsWindow.cs" />
     <Compile Include="Windows\SettingsWindow.Actions.cs" />
+    <Compile Include="Windows\SettingsWindow.Info.cs" />
     <Compile Include="Plugin.Lifecycle.cs" />
     <Compile Include="Plugin.Startup.cs" />
+    <Compile Include="Plugin.Import.cs" />
     <Compile Include="Plugin.Storage.cs" />
     <Compile Include="Plugin.Storage.Stream.cs" />
     <Compile Include="Plugin.Sync.cs" />

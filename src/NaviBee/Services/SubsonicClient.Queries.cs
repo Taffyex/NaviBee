@@ -108,8 +108,14 @@ namespace MusicBeePlugin
 
         public List<SubsonicSong> GetStarred2()
         {
-            var resp = SendRequest("getStarred2", null, 20000);
-            if (resp == null) return null;
+            return TryGetStarred2(out var songs, out _) ? songs : null;
+        }
+
+        public bool TryGetStarred2(out List<SubsonicSong> songs, out Exception error, int timeoutMs = 20000)
+        {
+            songs = null;
+            var resp = SendRequest("getStarred2", null, timeoutMs, out error);
+            if (resp == null) return false;
 
             var result = new List<SubsonicSong>();
             if (resp.TryGetValue("starred2", out var stObj) && stObj is IDictionary<string, object> starred)
@@ -117,7 +123,8 @@ namespace MusicBeePlugin
                 if (starred.TryGetValue("song", out var songListObj))
                     result.AddRange(SubsonicJsonParser.CastList(songListObj, SubsonicJsonParser.ParseSong));
             }
-            return result;
+            songs = result;
+            return true;
         }
 
         public string CreatePlaylist(string name, IEnumerable<string> songIds, string existingPlaylistId = null)

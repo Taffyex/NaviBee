@@ -14,8 +14,11 @@ namespace MusicBeePlugin
         internal static SubsonicClient Subsonic;
         private static string SettingsFilePath;
         private static string PersistentCacheRoot;
+        internal static string CurrentSettingsFilePath => SettingsFilePath;
+        internal static string CurrentCacheRoot => PersistentCacheRoot;
         private static int _isResyncActive;
         private static int _isArtworkUpgradeActive;
+        private static int _isSettingsWindowOpen;
 
         public PluginInfo Initialise(IntPtr apiInterfacePtr)
         {
@@ -55,23 +58,28 @@ namespace MusicBeePlugin
             if (Api.MB_RegisterCommand != null)
             {
                 Api.MB_RegisterCommand("Navidrome: Link Local Library Tracks & Sync State", (s, e) => LinkAndSyncLocalLibrary(showDialog: true, pushLocalRatingsOnLink: true, requireConfirmation: true));
+                Api.MB_RegisterCommand("Navidrome: Sync Playcounts & Ratings Now", (s, e) => SyncPlayCountsAndRatingsNow(showDialog: true));
                 Api.MB_RegisterCommand("Navidrome: Resync Catalog & Artwork", (s, e) => ForceResync(requireConfirmation: true));
                 Api.MB_RegisterCommand("Navidrome: Force Cache & Link All Artwork", (s, e) => ForceCacheAndLinkAllArtwork(showDialog: true, requireConfirmation: true));
                 Api.MB_RegisterCommand("Navidrome: Upgrade Cached Artwork to High-Res", (s, e) => UpgradeArtwork(requireConfirmation: true));
                 Api.MB_RegisterCommand("Navidrome: Clear Audio & Artwork Cache", (s, e) => ClearAllCache());
                 Api.MB_RegisterCommand("Navidrome: Import All Tracks into Music Library", (s, e) => ImportAllToLibrary(requireConfirmation: true));
+                Api.MB_RegisterCommand("Navidrome: Settings...", (s, e) => Configure(IntPtr.Zero));
             }
 
             if (Api.MB_AddMenuItem != null)
             {
                 Api.MB_AddMenuItem("mnuTools/NaviBee", "", null);
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Link Local Library Tracks && Sync State", "", (s, e) => LinkAndSyncLocalLibrary(showDialog: true, pushLocalRatingsOnLink: true, requireConfirmation: true));
+                Api.MB_AddMenuItem("mnuTools/NaviBee/Sync Playcounts && Ratings Now", "", (s, e) => SyncPlayCountsAndRatingsNow(showDialog: true));
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Resync Catalog && Artwork", "", (s, e) => ForceResync(requireConfirmation: true));
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Import Missing Tracks into Music Library", "", (s, e) => ImportAllToLibrary(requireConfirmation: true));
                 Api.MB_AddMenuItem("mnuTools/NaviBee/-", "", null);
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Force Cache && Link All Artwork", "", (s, e) => ForceCacheAndLinkAllArtwork(showDialog: true, requireConfirmation: true));
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Upgrade Cached Artwork to High-Res", "", (s, e) => UpgradeArtwork(requireConfirmation: true));
                 Api.MB_AddMenuItem("mnuTools/NaviBee/Clear Audio && Artwork Cache", "", (s, e) => ClearAllCache());
+                Api.MB_AddMenuItem("mnuTools/NaviBee/-", "", null);
+                Api.MB_AddMenuItem("mnuTools/NaviBee/Settings...", "", (s, e) => Configure(IntPtr.Zero));
             }
 
 
@@ -85,38 +93,33 @@ namespace MusicBeePlugin
                 Description = "Navidrome & Subsonic cloud library streaming, audio/artwork caching, scrobbling, and playlist sync",
                 Author = "TaffyEx",
                 TargetApplication = "Navidrome",
-                VersionMajor = 1,
-                VersionMinor = 2,
-                Revision = 1,
-                MinInterfaceVersion = MusicBeeApiInfo.MinInterfaceVersion,
-                MinApiRevision = MusicBeeApiInfo.MinApiRevision,
-                ReceiveNotifications =
-                    ReceiveNotificationFlags.StartupOnly |
-                    ReceiveNotificationFlags.PlayerEvents |
-                    ReceiveNotificationFlags.TagEvents,
-                ConfigurationPanelHeight = 0
+                VersionMajor = 1, VersionMinor = 2, Revision = 2,
+                MinInterfaceVersion = MusicBeeApiInfo.MinInterfaceVersion, MinApiRevision = MusicBeeApiInfo.MinApiRevision, ConfigurationPanelHeight = 0,
+                ReceiveNotifications = ReceiveNotificationFlags.StartupOnly | ReceiveNotificationFlags.PlayerEvents | ReceiveNotificationFlags.TagEvents
             };
         }
 
         public bool Configure(IntPtr panelHandle)
         {
-            using (var form = new SettingsWindow(Settings, savedSettings =>
+            if (Interlocked.CompareExchange(ref _isSettingsWindowOpen, 1, 0) != 0) return true;
+            try
             {
-                Settings = savedSettings;
-                Settings.Save(SettingsFilePath);
-                Subsonic.UpdateSettings(Settings);
-                if (string.IsNullOrWhiteSpace(Settings.ServerUrl) || string.IsNullOrWhiteSpace(Settings.Username))
+                using (var form = new SettingsWindow(Settings, savedSettings =>
                 {
-                    SetConnectionReady(false);
-                    return;
+                    Settings = savedSettings;
+                    Settings.Save(SettingsFilePath);
+                    Subsonic.UpdateSettings(Settings);
+                    if (!Settings.HasValidCredentials()) { SetConnectionReady(false); return; }
+                    SetAuthFailed(false); Interlocked.Exchange(ref _authPromptShown, 0);
+                    StartConnectAndSync(isInitialConfigure: true);
+                }))
+                {
+                    IWin32Window owner = GetMainOwnerWindow();
+                    if (owner != null) form.ShowDialog(owner); else form.ShowDialog();
+                    return true;
                 }
-
-                StartConnectAndSync(isInitialConfigure: true);
-            }))
-            {
-                IWin32Window owner = GetMainOwnerWindow();
-                return (owner != null ? form.ShowDialog(owner) : form.ShowDialog()) == DialogResult.OK;
             }
+            finally { Interlocked.Exchange(ref _isSettingsWindowOpen, 0); }
         }
 
         public void Close(PluginCloseReason reason)
@@ -180,7 +183,8 @@ namespace MusicBeePlugin
                     }
                     return MessageBox.Show(owner, text, caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
                 }
-                return MessageBox.Show(text, caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                Api.MB_SetBackgroundTaskMessage?.Invoke($"{caption}: {text}");
+                return false;
             }
             catch
             {
@@ -190,6 +194,7 @@ namespace MusicBeePlugin
 
         private void ForceResync(bool requireConfirmation = false)
         {
+            if (!EnsureCredentialsOrPrompt("Navidrome Resync", showDialog: true)) return;
             if (requireConfirmation && !AskUiConfirmation(
                 "Perform a full catalog resync from Navidrome and refresh artwork links?\n\nThis will re-fetch all tracks from your server and update local links and state.",
                 "Resync Navidrome Catalog & Artwork"))

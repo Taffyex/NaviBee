@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace MusicBeePlugin
 {
@@ -240,6 +241,85 @@ namespace MusicBeePlugin
                         Api.MB_RefreshPanels?.Invoke();
                 }
                 catch { }
+            }, ct);
+        }
+
+        public void SyncPlayCountsAndRatingsNow(bool showDialog = true, Action<string> statusCallback = null, Action onComplete = null)
+        {
+            if (!EnsureCredentialsOrPrompt("Navidrome State Sync", showDialog, statusCallback))
+            {
+                onComplete?.Invoke();
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _isLocalSyncActive, 1, 0) != 0)
+            {
+                if (showDialog) ShowUiMessage("A Navidrome sync is already in progress.", "Navidrome State Sync", MessageBoxIcon.Information);
+                onComplete?.Invoke();
+                return;
+            }
+
+            var ct = ShutdownToken;
+            Task.Run(() =>
+            {
+                try
+                {
+                    void Report(string msg) { statusCallback?.Invoke(msg); Api.MB_SetBackgroundTaskMessage?.Invoke(msg); }
+
+                    if (!NavidromeCatalog.Instance.HasData)
+                    {
+                        const string msg = "Please connect and sync the Navidrome catalog before syncing playcounts & ratings.";
+                        Report(msg);
+                        if (showDialog) ShowUiMessage(msg, "Navidrome State Sync", MessageBoxIcon.Information);
+                        return;
+                    }
+
+                    Report("Navidrome: Refreshing server ratings & playcounts...");
+                    if (!NavidromeCatalog.Instance.RefreshUserState(Subsonic, out Exception refreshErr, ct))
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        if (FriendlyErrors.IsAuthError(refreshErr))
+                        {
+                            SetAuthFailed(true);
+                            SetConnectionReady(false);
+                            const string authMsg = "Navidrome login failed — open Settings to re-enter password.";
+                            Report(authMsg);
+                            if (showDialog)
+                                PromptOpenSettingsForAuthAsync(authMsg + "\n\nOpen Settings now?", "Navidrome Login Failed", oneShot: false);
+                        }
+                        else
+                        {
+                            string errMsg = $"Navidrome: Could not refresh server state ({FriendlyErrors.FormatException(refreshErr ?? Subsonic.LastError)}).";
+                            Report(errMsg);
+                            if (showDialog) ShowUiMessage(errMsg, "Navidrome State Sync", MessageBoxIcon.Warning);
+                        }
+                        return;
+                    }
+                    if (ct.IsCancellationRequested) return;
+
+                    Report("Navidrome: Syncing playcounts, stars & ratings...");
+                    var res = SyncStateToMusicBeeLibraryCore(pushLocalRatingsToServer: true, ct);
+                    if (ct.IsCancellationRequested) return;
+
+                    if (res.LibraryTracksUpdated > 0)
+                        Api.MB_RefreshPanels?.Invoke();
+
+                    string summary = $"Navidrome: Synced playcounts & ratings (updated {res.LibraryTracksUpdated:N0} local, pulled {res.PlayCountsUpdated:N0} playcounts, pushed {res.RatingsOrStarsPushed:N0} ratings/stars).";
+                    Report(summary);
+                    if (showDialog) ShowUiMessage(summary, "Navidrome State Sync", MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    string err = $"Navidrome state sync failed: {ex.Message}";
+                    statusCallback?.Invoke(err);
+                    Api.MB_SetBackgroundTaskMessage?.Invoke(err);
+                    if (showDialog) ShowUiMessage(err, "Navidrome State Sync", MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isLocalSyncActive, 0);
+                    onComplete?.Invoke();
+                }
             }, ct);
         }
     }

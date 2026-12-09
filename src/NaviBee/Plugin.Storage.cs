@@ -18,12 +18,22 @@ namespace MusicBeePlugin
         private static readonly object CacheLock = new object();
         private static Bitmap _storageIcon;
         private static volatile bool _isConnectionReady;
+        private static volatile bool _authFailed;
         private static long _lastPingTicksUtc;
         private static int _pingInFlight;
+
+        internal static bool IsConnectionReady => _isConnectionReady;
+
+        internal static void SetAuthFailed(bool failed)
+        {
+            _authFailed = failed;
+        }
 
         internal static void SetConnectionReady(bool ready)
         {
             _isConnectionReady = ready;
+            if (ready)
+                _authFailed = false;
             Interlocked.Exchange(ref _lastPingTicksUtc, DateTime.UtcNow.Ticks);
         }
 
@@ -37,13 +47,22 @@ namespace MusicBeePlugin
 
             if (NavidromeCatalog.Instance.HasData)
             {
+                if (Settings == null || !Settings.HasValidCredentials() || _authFailed)
+                    return true;
+
                 long last = Interlocked.Read(ref _lastPingTicksUtc);
                 if (DateTime.UtcNow.Ticks - last > TimeSpan.FromSeconds(30).Ticks &&
                     Interlocked.CompareExchange(ref _pingInFlight, 1, 0) == 0)
                 {
                     Task.Run(() =>
                     {
-                        try { SetConnectionReady(Subsonic.Ping()); }
+                        try
+                        {
+                            var ping = Subsonic.PingWithInfo(out var pingErr);
+                            SetConnectionReady(ping.Ok);
+                            if (!ping.Ok && FriendlyErrors.IsAuthError(pingErr))
+                                SetAuthFailed(true);
+                        }
                         finally { Interlocked.Exchange(ref _pingInFlight, 0); }
                     });
                 }

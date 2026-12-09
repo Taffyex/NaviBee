@@ -13,12 +13,46 @@ namespace MusicBeePlugin
         private static int _suppressTagChangeNotifications;
         private static readonly SemaphoreSlim _localLinkGate = new SemaphoreSlim(1, 1);
 
+        internal static List<string> QueryAllLibraryFiles() => QueryAllLibraryFiles(Api.Library_QueryFilesEx);
+
+        public static List<string> QueryAllLibraryFiles(Library_QueryFilesExDelegate queryFilesEx)
+        {
+            var result = new List<string>();
+            if (queryFilesEx == null) return result;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddRange(string[] items)
+            {
+                if (items == null) return;
+                for (int i = 0; i < items.Length; i++)
+                {
+                    string raw = items[i];
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string trimmed = raw.Trim();
+                    if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (seen.Add(trimmed))
+                        result.Add(trimmed);
+                }
+            }
+
+            if (queryFilesEx("domain=Music+AudioBooks+Inbox", out var mainFiles))
+                AddRange(mainFiles);
+            else if (queryFilesEx("domain=Library", out var libFiles))
+                AddRange(libFiles);
+
+            if (queryFilesEx("domain=Podcast", out var podFiles))
+                AddRange(podFiles);
+
+            return result;
+        }
+
         internal static List<string> QueryLibraryVirtualNavidromeFiles()
         {
             var result = new List<string>();
-            if (Api.Library_QueryFilesEx == null) return result;
-            if (!Api.Library_QueryFilesEx("domain=Library", out var files) || files == null) return result;
-            for (int i = 0; i < files.Length; i++)
+            var files = QueryAllLibraryFiles();
+            for (int i = 0; i < files.Count; i++)
             {
                 if (LocalLibraryLinker.IsVirtualNavidromeUrl(files[i]))
                     result.Add(files[i]);
@@ -140,19 +174,37 @@ namespace MusicBeePlugin
 
             try
             {
-                if (!Api.Library_QueryFilesEx("domain=Library", out var files) || files == null || files.Length == 0)
+                var files = QueryAllLibraryFiles();
+                if (files.Count == 0)
                     return empty;
 
                 var settings = Settings ?? new NavidromeSettings();
                 MetaDataType pidField = settings.GetPidMetaDataType();
-                var localInfos = new List<LocalTrackInfo>(files.Length);
+                var localInfos = new List<LocalTrackInfo>(files.Count);
 
-                for (int i = 0; i < files.Length; i++)
+                for (int i = 0; i < files.Count; i++)
                 {
                     if (ct.IsCancellationRequested) return empty;
                     string f = files[i];
-                    if (!string.IsNullOrWhiteSpace(f) && !LocalLibraryLinker.IsVirtualNavidromeUrl(f))
+                    if (string.IsNullOrWhiteSpace(f) || LocalLibraryLinker.IsVirtualNavidromeUrl(f))
+                        continue;
+
+                    if (LocalLibraryLinker.Instance.TryGetLinkedSong(f, out _, NavidromeCatalog.Instance))
+                    {
+                        var info = new LocalTrackInfo { Url = f };
+                        if (allowEmbedPid &&
+                            !LocalLibraryLinker.IsCueSubTrackUrl(f) &&
+                            settings.TryGetPidMetaDataType(out _) &&
+                            Api.Library_GetFileTag != null)
+                        {
+                            info.PidTag = Api.Library_GetFileTag(f, pidField) ?? "";
+                        }
+                        localInfos.Add(info);
+                    }
+                    else
+                    {
                         localInfos.Add(ReadLocalTrackInfo(f, pidField));
+                    }
                 }
 
                 Func<string, MetaDataType, string, bool> writePid = null;
@@ -210,6 +262,12 @@ namespace MusicBeePlugin
             bool requireConfirmation = false,
             bool? overrideEmbedPid = null)
         {
+            if (!EnsureCredentialsOrPrompt("Navidrome Local Link", showDialog, statusCallback))
+            {
+                onComplete?.Invoke();
+                return;
+            }
+
             if (requireConfirmation)
             {
                 bool willEmbed = overrideEmbedPid ?? (Settings?.EmbedNavidromeIdInLocalTag ?? true);
@@ -248,7 +306,26 @@ namespace MusicBeePlugin
                     }
 
                     Report("Navidrome: Refreshing server ratings & playcounts...");
-                    NavidromeCatalog.Instance.RefreshUserState(Subsonic, ct);
+                    if (!NavidromeCatalog.Instance.RefreshUserState(Subsonic, out Exception refreshErr, ct))
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        if (FriendlyErrors.IsAuthError(refreshErr))
+                        {
+                            SetAuthFailed(true);
+                            SetConnectionReady(false);
+                            const string authMsg = "Navidrome login failed — open Settings to re-enter password.";
+                            Report(authMsg);
+                            if (showDialog)
+                                PromptOpenSettingsForAuthAsync(authMsg + "\n\nOpen Settings now?", "Navidrome Login Failed", oneShot: false);
+                        }
+                        else
+                        {
+                            string errMsg = $"Navidrome: Could not refresh server state ({FriendlyErrors.FormatException(refreshErr ?? Subsonic.LastError)}).";
+                            Report(errMsg);
+                            if (showDialog) ShowUiMessage(errMsg, "Navidrome Local Link", MessageBoxIcon.Warning);
+                        }
+                        return;
+                    }
                     if (ct.IsCancellationRequested) return;
 
                     Report("Navidrome: Matching local library tracks to server...");
