@@ -306,7 +306,8 @@ namespace MusicBeePlugin
                     }
 
                     Report("Navidrome: Refreshing server ratings & playcounts...");
-                    if (!NavidromeCatalog.Instance.RefreshUserState(Subsonic, out Exception refreshErr, ct))
+                    PendingSyncQueue.Instance.FlushPending(Subsonic, ct);
+                    if (!NavidromeCatalog.Instance.TryRefreshUserState(Subsonic, out _, out Exception refreshErr, ct))
                     {
                         if (ct.IsCancellationRequested) return;
                         if (FriendlyErrors.IsAuthError(refreshErr))
@@ -326,6 +327,8 @@ namespace MusicBeePlugin
                         }
                         return;
                     }
+                    SetConnectionReady(true);
+                    SetAuthFailed(false);
                     if (ct.IsCancellationRequested) return;
 
                     Report("Navidrome: Matching local library tracks to server...");

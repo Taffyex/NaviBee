@@ -275,7 +275,8 @@ namespace MusicBeePlugin
                     }
 
                     Report("Navidrome: Refreshing server ratings & playcounts...");
-                    if (!NavidromeCatalog.Instance.RefreshUserState(Subsonic, out Exception refreshErr, ct))
+                    PendingSyncQueue.Instance.FlushPending(Subsonic, ct);
+                    if (!NavidromeCatalog.Instance.TryRefreshUserState(Subsonic, out _, out Exception refreshErr, ct))
                     {
                         if (ct.IsCancellationRequested) return;
                         if (FriendlyErrors.IsAuthError(refreshErr))
@@ -295,6 +296,8 @@ namespace MusicBeePlugin
                         }
                         return;
                     }
+                    SetConnectionReady(true);
+                    SetAuthFailed(false);
                     if (ct.IsCancellationRequested) return;
 
                     Report("Navidrome: Syncing playcounts, stars & ratings...");
@@ -308,12 +311,16 @@ namespace MusicBeePlugin
                     Report(summary);
                     if (showDialog) ShowUiMessage(summary, "Navidrome State Sync", MessageBoxIcon.Information);
                 }
+                catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
-                    string err = $"Navidrome state sync failed: {ex.Message}";
-                    statusCallback?.Invoke(err);
-                    Api.MB_SetBackgroundTaskMessage?.Invoke(err);
-                    if (showDialog) ShowUiMessage(err, "Navidrome State Sync", MessageBoxIcon.Error);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        string err = $"Navidrome state sync failed: {FriendlyErrors.FormatException(ex)}";
+                        statusCallback?.Invoke(err);
+                        Api.MB_SetBackgroundTaskMessage?.Invoke(err);
+                        if (showDialog) ShowUiMessage(err, "Navidrome State Sync", MessageBoxIcon.Warning);
+                    }
                 }
                 finally
                 {

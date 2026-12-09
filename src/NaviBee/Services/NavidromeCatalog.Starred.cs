@@ -172,8 +172,12 @@ namespace MusicBeePlugin
 
         public bool RefreshUserState(SubsonicClient client, CancellationToken ct = default) => RefreshUserState(client, out _, ct);
 
-        public bool RefreshUserState(SubsonicClient client, out Exception error, CancellationToken ct = default)
+        public bool RefreshUserState(SubsonicClient client, out Exception error, CancellationToken ct = default) =>
+            TryRefreshUserState(client, out bool changed, out error, ct) && changed;
+
+        public bool TryRefreshUserState(SubsonicClient client, out bool anyChanged, out Exception error, CancellationToken ct = default)
         {
+            anyChanged = false;
             error = null;
             if (client == null || !HasData || ct.IsCancellationRequested)
                 return false;
@@ -204,6 +208,7 @@ namespace MusicBeePlugin
             // lastPlayed, and rating change made in Synfonium/mobile clients without missing anything.
             bool fetchedViaSearch = false;
             bool fallbackHadError = false;
+            Exception lastNonAuthErr = null;
             if (songCountSnapshot <= 25000 && !ct.IsCancellationRequested)
             {
                 try
@@ -229,6 +234,7 @@ namespace MusicBeePlugin
                                 break;
                             }
                             if (FriendlyErrors.IsAuthError(reqErr)) { error = reqErr; return false; }
+                            if (reqErr != null) lastNonAuthErr = reqErr;
                         }
 
                         if (!ok)
@@ -269,15 +275,14 @@ namespace MusicBeePlugin
                 catch { }
             }
 
-            // Fallback for very large catalogs (>25k tracks) or servers where empty search3 is unsupported/truncated:
-            // paginate all recent albums newer than LastUserStateSyncUtc plus all highest-rated albums.
+            // Fallback for very large catalogs (>25k tracks) or servers where empty search3 is unsupported/truncated.
             if (!fetchedViaSearch && !ct.IsCancellationRequested)
             {
                 var albumIdsToProbe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (!CollectAlbumIdsForUserState(client, "recent", lastSyncUtc, albumIdsToProbe, out Exception recErr, ct))
-                { if (FriendlyErrors.IsAuthError(recErr)) { error = recErr; return false; } fallbackHadError = true; }
+                { if (FriendlyErrors.IsAuthError(recErr)) { error = recErr; return false; } if (recErr != null) lastNonAuthErr = recErr; fallbackHadError = true; }
                 if (!CollectAlbumIdsForUserState(client, "highest", DateTime.MinValue, albumIdsToProbe, out Exception highErr, ct))
-                { if (FriendlyErrors.IsAuthError(highErr)) { error = highErr; return false; } fallbackHadError = true; }
+                { if (FriendlyErrors.IsAuthError(highErr)) { error = highErr; return false; } if (highErr != null) lastNonAuthErr = highErr; fallbackHadError = true; }
 
                 foreach (var albId in albumIdsToProbe)
                 {
@@ -285,18 +290,25 @@ namespace MusicBeePlugin
                     if (!client.TryGetAlbum(albId, out var albSongs, out var albErr, 30000))
                     {
                         if (FriendlyErrors.IsAuthError(albErr)) { error = albErr; return false; }
+                        if (albErr != null) lastNonAuthErr = albErr;
                         fallbackHadError = true;
                         continue;
                     }
                     foreach (var s in albSongs)
                         if (s != null && !string.IsNullOrEmpty(s.Id)) serverUpdates[s.Id] = s;
                 }
+
+                if (fallbackHadError && albumIdsToProbe.Count == 0)
+                {
+                    error = lastNonAuthErr ?? new InvalidOperationException("Failed to query server user state.");
+                    return false;
+                }
             }
 
             if (ct.IsCancellationRequested)
                 return false;
 
-            bool anyChanged = false;
+            bool changed = false;
             lock (_lock)
             {
                 if (fetchedViaSearch || !fallbackHadError)
@@ -308,54 +320,35 @@ namespace MusicBeePlugin
                     bool songChanged = false;
 
                     bool serverStarred = !string.IsNullOrEmpty(local.Id) && starredIds.Contains(local.Id);
-                    bool targetStarred = PendingSyncQueue.Instance.TryGetPendingStar(local.Id, out bool pendingStar)
-                        ? pendingStar
-                        : serverStarred;
-                    if (local.Starred != targetStarred)
-                    {
-                        local.Starred = targetStarred;
-                        songChanged = true;
-                    }
+                    bool targetStarred = PendingSyncQueue.Instance.TryGetPendingStar(local.Id, out bool pendingStar) ? pendingStar : serverStarred;
+                    if (local.Starred != targetStarred) { local.Starred = targetStarred; songChanged = true; }
 
                     if (!string.IsNullOrEmpty(local.Id) && serverUpdates.TryGetValue(local.Id, out var remote))
                     {
-                        int targetRating = PendingSyncQueue.Instance.TryGetPendingRating(local.Id, out int pendingRating)
-                            ? pendingRating
-                            : remote.UserRating;
-                        if (local.UserRating != targetRating)
-                        {
-                            local.UserRating = targetRating;
-                            songChanged = true;
-                        }
-                        if (remote.PlayCount > local.PlayCount)
-                        {
-                            local.PlayCount = remote.PlayCount;
-                            songChanged = true;
-                        }
-                        if (!string.IsNullOrEmpty(remote.Played) && IsNewerPlayedTimestamp(remote.Played, local.Played))
-                        {
-                            local.Played = remote.Played;
-                            songChanged = true;
-                        }
+                        int targetRating = PendingSyncQueue.Instance.TryGetPendingRating(local.Id, out int pendingRating) ? pendingRating : remote.UserRating;
+                        if (local.UserRating != targetRating) { local.UserRating = targetRating; songChanged = true; }
+                        if (remote.PlayCount > local.PlayCount) { local.PlayCount = remote.PlayCount; songChanged = true; }
+                        if (!string.IsNullOrEmpty(remote.Played) && IsNewerPlayedTimestamp(remote.Played, local.Played)) { local.Played = remote.Played; songChanged = true; }
                     }
 
                     if (songChanged)
                     {
                         local.CachedTags = null;
                         local.CachedTags = SubsonicUrlHelper.ToTags(local);
-                        anyChanged = true;
+                        changed = true;
                     }
                 }
 
-                if (anyChanged)
+                if (changed)
                 {
                     RebuildDerivedListsLocked();
                     RebuildAllTagArraysLocked();
                 }
             }
 
+            anyChanged = changed;
             ScheduleSaveToDisk(1000);
-            return anyChanged;
+            return true;
         }
 
         private static bool CollectAlbumIdsForUserState(SubsonicClient client, string listType, DateTime cutoffUtc, HashSet<string> target, out Exception error, CancellationToken ct)

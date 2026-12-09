@@ -1,10 +1,13 @@
 # Changelog
 
+## v1.2.3
+- **Fixed false `"Could not refresh server state (Check server URL, username and password.)"` error**: Disambiguated `TryRefreshUserState(client, out bool anyChanged, out Exception error)` from `RefreshUserState` so running **Link Local Library Tracks & Sync State** or **Sync Playcounts & Ratings Now** when the server state has no new deltas since startup succeeds cleanly (and flushes any queued offline actions first) instead of treating `anyChanged == false` as a connection error.
+- **Hardened partial state-refresh error reporting**: Propagates mid-refresh HTTP/network errors when both `search3` and `getAlbumList2` fallback fail after `getStarred2`.
+
 ## v1.2.2
-- **Portable Password Mode (AES-256-CBC + HMAC-SHA256)**: Added an optional **Portable password (remember login across PCs / USB)** toggle in Settings so portable MusicBee installs and synced folders can keep credentials working across multiple PCs, while keeping Windows DPAPI (per-PC / per-user) as the default.
-- **Unreadable DPAPI Credential Protection**: Detects when a DPAPI-encrypted password from another PC cannot be decrypted on the current machine, shows a clear status warning, and preserves the existing encrypted password unless explicitly replaced.
-- **Settings Info & Diagnostics Dialog**: Added an **Info** button in Settings displaying version, connection state, server URL, password protection mode, catalog/linked/pending-sync counts, and selectable settings/cache paths with one-click **Copy Info** (never exposing passwords).
-- **Compact Settings Layout & Pending Sync Count**: Tightened vertical spacing in Settings and added live pending offline sync counts to the status summary.
+- **Local Podcasts, Audiobooks & Inbox Linking**: Queries `domain=Music+AudioBooks+Inbox` + `domain=Podcast` (excluding remote `http://`/`https://` RSS streams) so local audiobooks and podcasts link, embed `Custom16` PIDs, and sync playcounts/ratings alongside Music.
+- **Per-Machine DPAPI + Opt-In Portable Password Mode (`AES-256-CBC` + `HMAC-SHA256`)**: Stores DPAPI credentials per PC by default so switching machines on portable installs never overwrites another PC's login, adds an opt-in **Portable password** checkbox in Settings for USB/shared drives, and surfaces clear sign-in warnings when credentials are missing, unreadable, or rejected.
+- **Settings Cancel Fix, Info Dialog & Quick Sync Menu**: Fixed Settings **Cancel** triggering MusicBee's generic Plugin Information popup, added an **Info** diagnostics dialog with one-click **Copy Info**, added `Tools > NaviBee > Sync Playcounts & Ratings Now` and `Settings...` shortcuts, cached decrypted credentials, and added an incremental local-link fast-path.
 
 ## v1.2.1
 - **Fixed mid-alphabet catalog cutoff & local linking on Linux/NAS Navidrome servers**: Replaced Windows `System.IO.Path` calls on remote track and playlist paths with string-only helpers so Linux paths containing `"`, `<`, `>`, `|`, `:`, `*`, `?`, or control characters no longer abort catalog indexing on .NET 4.8.

@@ -93,7 +93,7 @@ namespace MusicBeePlugin
                 Description = "Navidrome & Subsonic cloud library streaming, audio/artwork caching, scrobbling, and playlist sync",
                 Author = "TaffyEx",
                 TargetApplication = "Navidrome",
-                VersionMajor = 1, VersionMinor = 2, Revision = 2,
+                VersionMajor = 1, VersionMinor = 2, Revision = 3,
                 MinInterfaceVersion = MusicBeeApiInfo.MinInterfaceVersion, MinApiRevision = MusicBeeApiInfo.MinApiRevision, ConfigurationPanelHeight = 0,
                 ReceiveNotifications = ReceiveNotificationFlags.StartupOnly | ReceiveNotificationFlags.PlayerEvents | ReceiveNotificationFlags.TagEvents
             };

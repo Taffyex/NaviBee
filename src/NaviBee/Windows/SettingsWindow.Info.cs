@@ -60,7 +60,7 @@ namespace MusicBeePlugin
 
             var sb = new StringBuilder();
             sb.AppendLine("NaviBee — Navidrome Storage & Sync for MusicBee");
-            sb.AppendLine("Version: 1.2.2");
+            sb.AppendLine("Version: 1.2.3");
             sb.AppendLine("Author: TaffyEx");
             sb.AppendLine("Target: Navidrome / Subsonic");
             sb.AppendLine();
